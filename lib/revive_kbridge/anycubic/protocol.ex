@@ -45,9 +45,13 @@ defmodule ReviveKbridge.Anycubic.Protocol do
     "print_pause" => "paused",
     "pause_print" => "paused",
     "stoped" => "standby",
+    "stopped" => "standby",
+    "stop" => "standby",
     "finished" => "complete",
     "failed" => "error",
-    "canceled" => "standby"
+    "canceled" => "standby",
+    "cancelled" => "standby",
+    "idle" => "standby"
   }
 
   @preparation_states MapSet.new([
@@ -110,12 +114,31 @@ defmodule ReviveKbridge.Anycubic.Protocol do
     MapSet.member?(@preparation_states, to_string(kobra_state))
   end
 
+  def terminal_state?(kobra_state) do
+    to_string(kobra_state) in ["finished", "stoped", "stopped", "canceled", "cancelled", "stop"]
+  end
+
+  def idle_or_terminal_state?(kobra_state) do
+    to_string(kobra_state) in [
+      "free",
+      "idle",
+      "standby",
+      "finished",
+      "stoped",
+      "stopped",
+      "canceled",
+      "cancelled",
+      "stop",
+      "failed"
+    ]
+  end
+
   def active_print?(%{} = state) do
     pstate = Map.get(state, :print_state) || Map.get(state, "print_state") || ""
     kstate = Map.get(state, :kobra_state) || Map.get(state, "kobra_state") || ""
 
     pstate in ["printing", "paused"] or
-      kstate not in ["", "free", "offline", "finished", "stoped", "canceled", "standby", "failed"]
+      (kstate not in ["", "offline"] and not idle_or_terminal_state?(kstate))
   end
 
   def active_print?(_), do: false

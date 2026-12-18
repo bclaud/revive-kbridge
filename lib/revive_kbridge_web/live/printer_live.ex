@@ -635,7 +635,7 @@ defmodule ReviveKbridgeWeb.PrinterLive do
 
   @impl true
   def render(assigns) do
-    printing_active? = Protocol.active_print?(assigns.st) or assigns.st.filename != ""
+    printing_active? = Protocol.active_print?(assigns.st)
     assigns = assign(assigns, :printing_active?, printing_active?)
 
     ~H"""

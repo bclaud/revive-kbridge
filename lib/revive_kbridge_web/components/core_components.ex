@@ -32,7 +32,9 @@ defmodule ReviveKbridgeWeb.CoreComponents do
       kobra_state in ["printing", "resuming", "resumed"] -> "bg-emerald-500/15 text-emerald-300 border-emerald-500/40"
       kobra_state in ["paused", "pause", "pausing"] -> "bg-amber-500/15 text-amber-300 border-amber-500/40"
       kobra_state in ["failed", "error"] -> "bg-rose-500/15 text-rose-300 border-rose-500/40"
-      kobra_state in ["free", "finished", "stoped", "canceled"] -> "bg-sky-500/15 text-sky-300 border-sky-500/40"
+      kobra_state in ["free", "idle", "standby", "finished", "stoped", "stopped", "canceled", "cancelled", "stop"] ->
+        "bg-sky-500/15 text-sky-300 border-sky-500/40"
+
       true -> "bg-violet-500/15 text-violet-300 border-violet-500/40"
     end
   end
@@ -40,8 +42,9 @@ defmodule ReviveKbridgeWeb.CoreComponents do
   def status_label(kobra_state, connected?) do
     cond do
       not connected? -> "Offline"
-      kobra_state == "free" -> "Idle"
-      kobra_state == "stoped" -> "Stopped"
+      kobra_state in ["free", "idle", "standby"] -> "Idle"
+      kobra_state in ["stop", "stoped", "stopped"] -> "Stopped"
+      kobra_state in ["canceled", "cancelled"] -> "Cancelled"
       true -> kobra_state |> to_string() |> String.replace("_", " ") |> String.capitalize()
     end
   end

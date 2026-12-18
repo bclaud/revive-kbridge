@@ -287,7 +287,7 @@ defmodule ReviveKbridge.Printer.MqttClient do
 
     st = State.get(state.printer.id)
 
-    if st && st.print_state in ["printing", "preheating", "auto_leveling", "checking", "init"] do
+    if st && Protocol.active_print?(st) do
       send_fire_and_forget(state, :slicer, "print", "query", nil)
     end
 

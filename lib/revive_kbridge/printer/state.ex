@@ -188,8 +188,21 @@ defmodule ReviveKbridge.Printer.State do
   def reduce_mqtt_message(%__MODULE__{} = state, "info/report", payload) do
     d = payload["data"] || %{}
     project = d["project"] || %{}
+    device_state = d["state"] || ""
     proj_state = project["state"] || ""
-    kobra_state = if proj_state != "", do: proj_state, else: d["state"] || ""
+    was_active? = Protocol.active_print?(state)
+
+    kobra_state =
+      cond do
+        device_state in ["free", "idle"] ->
+          if Protocol.terminal_state?(proj_state), do: proj_state, else: device_state
+
+        proj_state != "" ->
+          proj_state
+
+        true ->
+          device_state
+      end
 
     state =
       if kobra_state != "" do
@@ -203,40 +216,38 @@ defmodule ReviveKbridge.Printer.State do
       end
 
     state =
-      if kobra_state in ["finished", "stoped", "canceled"] do
-        %{state | file_ready: "", curr_layer: 0, total_layers: 0}
-      else
-        state
-      end
+      cond do
+        kobra_state != "" and Protocol.idle_or_terminal_state?(kobra_state) ->
+          clear_print_telemetry(state, kobra_state, was_active?)
 
-    state =
-      if map_size(project) > 0 do
-        prep? = Protocol.preparation_state?(kobra_state)
+        map_size(project) > 0 ->
+          prep? = Protocol.preparation_state?(kobra_state)
 
-        %{
+          %{
+            state
+            | filename: project["filename"] || state.filename,
+              progress:
+                if(Map.has_key?(project, "progress") and not prep?,
+                  do: to_float(project["progress"], 0.0) / 100.0,
+                  else: state.progress
+                ),
+              print_duration:
+                if(Map.has_key?(project, "print_time"),
+                  do: to_int(project["print_time"]) * 60,
+                  else: state.print_duration
+                ),
+              remain_time:
+                if(Map.has_key?(project, "remain_time"),
+                  do: to_int(project["remain_time"]) * 60,
+                  else: state.remain_time
+                ),
+              curr_layer: Map.get(project, "curr_layer", state.curr_layer),
+              total_layers: Map.get(project, "total_layers", state.total_layers),
+              taskid: if(Map.has_key?(project, "taskid"), do: to_string(project["taskid"]), else: state.taskid)
+          }
+
+        true ->
           state
-          | filename: project["filename"] || state.filename,
-            progress:
-              if(Map.has_key?(project, "progress") and not prep?,
-                do: to_float(project["progress"], 0.0) / 100.0,
-                else: state.progress
-              ),
-            print_duration:
-              if(Map.has_key?(project, "print_time"),
-                do: to_int(project["print_time"]) * 60,
-                else: state.print_duration
-              ),
-            remain_time:
-              if(Map.has_key?(project, "remain_time"),
-                do: to_int(project["remain_time"]) * 60,
-                else: state.remain_time
-              ),
-            curr_layer: Map.get(project, "curr_layer", state.curr_layer),
-            total_layers: Map.get(project, "total_layers", state.total_layers),
-            taskid: if(Map.has_key?(project, "taskid"), do: to_string(project["taskid"]), else: state.taskid)
-        }
-      else
-        state
       end
 
     t = d["temp"] || %{}
@@ -279,6 +290,8 @@ defmodule ReviveKbridge.Printer.State do
     d = payload["data"] || %{}
     kobra_state = payload["state"] || ""
     prep? = Protocol.preparation_state?(kobra_state)
+    was_active? = Protocol.active_print?(state)
+    settings = d["settings"] || %{}
 
     state =
       if kobra_state != "" do
@@ -291,57 +304,37 @@ defmodule ReviveKbridge.Printer.State do
         state
       end
 
-    state =
-      if kobra_state in ["finished", "stoped", "canceled"] do
-        %{
-          state
-          | progress: 0.0,
-            filename: "",
-            file_ready: "",
-            print_duration: 0,
-            remain_time: 0,
-            slicer_time: 0,
-            layer_height: 0.0,
-            first_layer_height: 0.0,
-            curr_layer: 0,
-            total_layers: 0,
-            thumbnail_b64: "",
-            skip_objects: [],
-            filament_mismatch: []
-        }
-      else
-        %{state | filename: d["filename"] || state.filename}
-      end
-
-    settings = d["settings"] || %{}
-
-    %{
+    if kobra_state != "" and Protocol.idle_or_terminal_state?(kobra_state) do
       state
-      | progress:
-          if(Map.has_key?(d, "progress") and not prep?,
-            do: to_float(d["progress"], 0.0) / 100.0,
-            else: state.progress
-          ),
-        print_duration:
-          if(Map.has_key?(d, "print_time"),
-            do: to_int(d["print_time"]) * 60,
-            else: state.print_duration
-          ),
-        remain_time:
-          if(Map.has_key?(d, "remain_time"),
-            do: to_int(d["remain_time"]) * 60,
-            else: state.remain_time
-          ),
-        curr_layer: Map.get(d, "curr_layer", state.curr_layer),
-        total_layers: Map.get(d, "total_layers", state.total_layers),
-        taskid: if(Map.has_key?(d, "taskid"), do: to_string(d["taskid"]), else: state.taskid),
-        print_speed_mode:
-          if(Map.has_key?(settings, "print_speed_mode"),
-            do: to_int(settings["print_speed_mode"]),
-            else: state.print_speed_mode
-          ),
-        updated_at: DateTime.utc_now()
-    }
+      |> clear_print_telemetry(kobra_state, was_active?)
+      |> maybe_apply_print_speed_mode(settings)
+      |> Map.put(:updated_at, DateTime.utc_now())
+    else
+      %{
+        state
+        | filename: d["filename"] || state.filename,
+          progress:
+            if(Map.has_key?(d, "progress") and not prep?,
+              do: to_float(d["progress"], 0.0) / 100.0,
+              else: state.progress
+            ),
+          print_duration:
+            if(Map.has_key?(d, "print_time"),
+              do: to_int(d["print_time"]) * 60,
+              else: state.print_duration
+            ),
+          remain_time:
+            if(Map.has_key?(d, "remain_time"),
+              do: to_int(d["remain_time"]) * 60,
+              else: state.remain_time
+            ),
+          curr_layer: Map.get(d, "curr_layer", state.curr_layer),
+          total_layers: Map.get(d, "total_layers", state.total_layers),
+          taskid: if(Map.has_key?(d, "taskid"), do: to_string(d["taskid"]), else: state.taskid),
+          updated_at: DateTime.utc_now()
+      }
+      |> maybe_apply_print_speed_mode(settings)
+    end
   end
 
   def reduce_mqtt_message(%__MODULE__{} = state, "multiColorBox/report", payload) do
@@ -433,6 +426,36 @@ defmodule ReviveKbridge.Printer.State do
   end
 
   def reduce_mqtt_message(%__MODULE__{} = state, _suffix, _payload), do: state
+
+  defp clear_print_telemetry(%__MODULE__{} = state, kobra_state, was_active?) do
+    cleared = %{
+      state
+      | progress: 0.0,
+        filename: "",
+        print_duration: 0,
+        remain_time: 0,
+        slicer_time: 0,
+        layer_height: 0.0,
+        first_layer_height: 0.0,
+        curr_layer: 0,
+        total_layers: 0,
+        thumbnail_b64: "",
+        skip_objects: [],
+        taskid: "-1"
+    }
+
+    if Protocol.terminal_state?(kobra_state) or was_active? do
+      %{cleared | file_ready: "", filament_mismatch: []}
+    else
+      cleared
+    end
+  end
+
+  defp maybe_apply_print_speed_mode(state, %{"print_speed_mode" => mode}) do
+    %{state | print_speed_mode: to_int(mode)}
+  end
+
+  defp maybe_apply_print_speed_mode(state, _settings), do: state
 
   # ---------------------------------------------------------------------------
   # GenServer callbacks
@@ -598,13 +621,14 @@ defmodule ReviveKbridge.Printer.State do
         _ = Jobs.finish_job(prev_job_id, "completed")
         %{next | current_job_id: nil, current_job_filename: ""}
 
-      kobra_state in ["stoped", "canceled"] and not is_nil(prev_job_id) ->
+      kobra_state in ["stoped", "stopped", "canceled", "cancelled", "stop", "free", "idle"] and
+          not is_nil(prev_job_id) ->
         _ = Jobs.finish_job(prev_job_id, "cancelled")
         %{next | current_job_id: nil, current_job_filename: ""}
 
       true ->
         # Check failed print state from payload
-        if payload["state"] == "failed" and not is_nil(prev_job_id) do
+        if (payload["state"] == "failed" or kobra_state == "failed") and not is_nil(prev_job_id) do
           _ = Jobs.finish_job(prev_job_id, "error")
           %{next | current_job_id: nil, current_job_filename: ""}
         else

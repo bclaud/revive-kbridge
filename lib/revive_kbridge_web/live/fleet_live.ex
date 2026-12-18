@@ -344,7 +344,7 @@ defmodule ReviveKbridgeWeb.FleetLive do
             </div>
 
             <div
-              :if={st.print_state in ["printing", "paused"] or st.filename != ""}
+              :if={Protocol.active_print?(st)}
               class="rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 space-y-2"
             >
               <div class="flex items-center justify-between gap-2 text-xs">
