@@ -657,42 +657,6 @@ defmodule ReviveKbridgeWeb.PrinterLive do
             </p>
           </div>
         </div>
-
-        <div class="flex flex-wrap items-center gap-2">
-          <button
-            :if={@st.print_state == "printing"}
-            type="button"
-            phx-click="pause_print"
-            class="rounded-lg bg-amber-600/20 border border-amber-500/40 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-600/30 cursor-pointer"
-          >
-            ⏸ Pause
-          </button>
-          <button
-            :if={@st.print_state == "paused"}
-            type="button"
-            phx-click="resume_print"
-            class="rounded-lg bg-emerald-600/20 border border-emerald-500/40 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-600/30 cursor-pointer"
-          >
-            ▶ Resume
-          </button>
-          <button
-            :if={@printing_active?}
-            type="button"
-            phx-click="open_skip_modal"
-            class="rounded-lg bg-sky-600/20 border border-sky-500/40 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-600/30 cursor-pointer"
-          >
-            ✂ Skip Objects
-          </button>
-          <button
-            :if={@printing_active?}
-            type="button"
-            phx-click="cancel_print"
-            data-confirm="Stop active print job?"
-            class="rounded-lg bg-rose-600/25 border border-rose-500/50 px-3.5 py-1.5 text-xs font-semibold text-rose-100 hover:bg-rose-600/40 cursor-pointer"
-          >
-            ■ Stop Print
-          </button>
-        </div>
       </div>
 
       <%!-- Live G-Code Transfer Indicator --%>
