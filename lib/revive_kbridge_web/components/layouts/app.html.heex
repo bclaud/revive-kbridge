@@ -1,0 +1,87 @@
+<header class="sticky top-0 z-40 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
+  <div class="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+    <div class="flex items-center gap-4 sm:gap-6 min-w-0">
+      <.link navigate={~p"/"} class="flex items-center gap-2.5 shrink-0 text-lg font-semibold tracking-tight text-white">
+        <span class="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-violet-600/20 text-violet-400 ring-1 ring-violet-500/40">
+          RK
+        </span>
+        <span class="hidden sm:inline">Revive KBridge</span>
+      </.link>
+
+      <nav class="flex items-center gap-1 shrink-0 text-sm font-medium">
+        <.link
+          navigate={~p"/"}
+          class={"rounded-md px-2.5 py-1.5 transition #{if assigns[:current_view] == ReviveKbridgeWeb.FleetLive, do: "bg-slate-800 text-white", else: "text-slate-300 hover:bg-slate-800 hover:text-white"}"}
+        >
+          Fleet
+        </.link>
+        <.link
+          navigate={~p"/files"}
+          class={"rounded-md px-2.5 py-1.5 transition #{if assigns[:current_view] == ReviveKbridgeWeb.FilesLive, do: "bg-slate-800 text-white", else: "text-slate-300 hover:bg-slate-800 hover:text-white"}"}
+        >
+          G-Code Library
+        </.link>
+      </nav>
+
+      <% nav_printers = assigns[:nav_printers] || [] %>
+      <div :if={nav_printers != []} id="nav-printer-switcher" class="min-w-0 flex items-center">
+        <%!-- Desktop 1-click printer pills --%>
+        <div class="hidden md:flex items-center gap-1.5 overflow-x-auto">
+          <span class="h-4 w-px bg-slate-800 mx-1 shrink-0"></span>
+          <.link
+            :for={p <- nav_printers}
+            navigate={~p"/printers/#{p.printer_id}"}
+            title={"#{p.name} · #{if p.connected, do: "Online", else: "Offline"}"}
+            class={"inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition shrink-0 #{if assigns[:current_printer_id] == p.printer_id, do: "border-violet-500/60 bg-violet-600/20 text-white", else: "border-slate-800 bg-slate-900/90 text-slate-300 hover:border-slate-700 hover:bg-slate-800 hover:text-white"}"}
+          >
+            <% printing? = ReviveKbridge.Anycubic.Protocol.active_print?(p) %>
+            <span class={"h-2 w-2 rounded-full shrink-0 #{cond do
+              printing? -> "bg-violet-400 animate-pulse"
+              p.connected -> "bg-emerald-400"
+              true -> "bg-slate-500"
+            end}"}>
+            </span>
+            <span class="max-w-36 truncate"><%= p.name %></span>
+            <span :if={printing?} class="font-mono text-[10px] text-violet-300">
+              <%= min(100, max(0, round(p.progress * 100))) %>%
+            </span>
+          </.link>
+        </div>
+
+        <%!-- Mobile compact printer dropdown --%>
+        <form id="nav-printer-select-form" phx-change="nav_switch_printer" class="md:hidden">
+          <select
+            name="printer_id"
+            class="max-w-40 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+          >
+            <option value="" disabled selected={is_nil(assigns[:current_printer_id])}>
+              Switch printer…
+            </option>
+            <option
+              :for={p <- nav_printers}
+              value={p.printer_id}
+              selected={assigns[:current_printer_id] == p.printer_id}
+            >
+              <%= if p.connected, do: "● ", else: "○ " %><%= p.name %>
+            </option>
+          </select>
+        </form>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-3 shrink-0">
+      <span
+        :if={assigns[:online_summary]}
+        class="hidden lg:inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-300"
+      >
+        <span class="h-2 w-2 rounded-full bg-emerald-400"></span>
+        <%= @online_summary %>
+      </span>
+    </div>
+  </div>
+</header>
+
+<main class="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+  <.flash_group flash={@flash} />
+  <%= @inner_content %>
+</main>

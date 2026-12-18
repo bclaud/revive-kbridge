@@ -1,0 +1,19 @@
+# Build artifacts & dependencies
+/_build/
+/deps/
+/.nix-shell/
+/.direnv/
+
+# Runtime data & SQLite DBs
+/priv/data/
+*.db
+*.db-shm
+*.db-wal
+
+# Compiled static assets
+/priv/static/assets/
+
+# Editor / OS
+*.beam
+erl_crash.dump
+.DS_Store
