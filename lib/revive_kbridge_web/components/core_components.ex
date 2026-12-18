@@ -82,6 +82,95 @@ defmodule ReviveKbridgeWeb.CoreComponents do
   def format_bytes(bytes) when is_integer(bytes), do: "#{bytes} B"
   def format_bytes(_), do: "0 B"
 
+  def format_speed(bps) when is_number(bps) and bps >= 1_048_576 do
+    "#{Float.round(bps / 1_048_576, 1)} MB/s"
+  end
+
+  def format_speed(bps) when is_number(bps) and bps >= 1024 do
+    "#{div(trunc(bps), 1024)} KB/s"
+  end
+
+  def format_speed(bps) when is_number(bps) and bps > 0, do: "#{trunc(bps)} B/s"
+  def format_speed(_), do: nil
+
+  def upload_percent(%{phase: :processing}), do: 100
+
+  def upload_percent(%{sent_bytes: sent, total_bytes: total}) when is_integer(total) and total > 0 do
+    min(100, max(0, round((sent || 0) * 100 / total)))
+  end
+
+  def upload_percent(_), do: 0
+
+  attr :progress, :map, required: true
+  attr :printer_name, :string, required: true
+  attr :id, :string, default: nil
+
+  def upload_progress_banner(assigns) do
+    p = assigns.progress
+    total = max(0, p[:total_bytes] || 0)
+    sent = max(0, min(total, p[:sent_bytes] || 0))
+    phase = p[:phase] || :uploading
+    pct = upload_percent(p)
+
+    phase_label =
+      case phase do
+        :preparing -> "Preparing G-code…"
+        :processing -> "Waiting for #{assigns.printer_name} to verify…"
+        _ -> "Transferring to #{assigns.printer_name}…"
+      end
+
+    speed_text = format_speed(p[:speed_bps])
+
+    assigns =
+      assigns
+      |> assign(:total, total)
+      |> assign(:sent, sent)
+      |> assign(:pct, pct)
+      |> assign(:phase, phase)
+      |> assign(:phase_label, phase_label)
+      |> assign(:speed_text, speed_text)
+      |> assign(:filename, p[:filename] || "upload.gcode")
+
+    ~H"""
+    <div
+      id={@id}
+      class="rounded-2xl border border-sky-500/40 bg-sky-950/30 p-4 space-y-2.5 shadow-sm"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <svg
+            class="h-5 w-5 shrink-0 animate-spin text-sky-400"
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 24 24"
+          >
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle>
+            <path class="opacity-85" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"></path>
+          </svg>
+          <div class="min-w-0">
+            <p class="text-xs font-semibold text-sky-300"><%= @phase_label %></p>
+            <p class="truncate text-sm font-medium text-white" title={@filename}><%= @filename %></p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3 text-xs font-mono text-slate-300 shrink-0">
+          <span :if={@total > 0}><%= format_bytes(@sent) %> / <%= format_bytes(@total) %></span>
+          <span :if={@speed_text} class="text-sky-300"><%= @speed_text %></span>
+          <span class="font-semibold text-white"><%= @pct %>%</span>
+        </div>
+      </div>
+
+      <div class="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+        <div
+          class={"h-full rounded-full bg-sky-500 transition-all duration-200 #{if @phase in [:preparing, :processing], do: "animate-pulse"}"}
+          style={"width: #{if @phase == :preparing and @pct == 0, do: 100, else: @pct}%"}
+        >
+        </div>
+      </div>
+    </div>
+    """
+  end
+
   def slot_occupied?(%{"status" => 5}), do: true
   def slot_occupied?(_), do: false
 

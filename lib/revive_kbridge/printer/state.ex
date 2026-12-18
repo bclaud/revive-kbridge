@@ -69,6 +69,7 @@ defmodule ReviveKbridge.Printer.State do
     current_job_id: nil,
     current_job_filename: "",
     buried_cache: %{},
+    upload_progress: nil,
     kv_store: %{},
     printer_config: %{}
   ]
@@ -145,6 +146,13 @@ defmodule ReviveKbridge.Printer.State do
   def clear_file_ready(printer_id) do
     case Registry.lookup(ReviveKbridge.PrinterRegistry, {:state, printer_id}) do
       [{pid, _}] -> GenServer.cast(pid, :clear_file_ready)
+      [] -> :ok
+    end
+  end
+
+  def set_upload_progress(printer_id, progress) do
+    case Registry.lookup(ReviveKbridge.PrinterRegistry, {:state, printer_id}) do
+      [{pid, _}] -> GenServer.cast(pid, {:set_upload_progress, progress})
       [] -> :ok
     end
   end
@@ -558,6 +566,12 @@ defmodule ReviveKbridge.Printer.State do
 
   def handle_cast(:clear_file_ready, state) do
     next = %{state | file_ready: "", filament_mismatch: [], updated_at: DateTime.utc_now()}
+    broadcast(next)
+    {:noreply, next}
+  end
+
+  def handle_cast({:set_upload_progress, progress}, state) do
+    next = %{state | upload_progress: progress, updated_at: DateTime.utc_now()}
     broadcast(next)
     {:noreply, next}
   end

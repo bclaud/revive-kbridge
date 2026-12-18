@@ -1,7 +1,6 @@
 defmodule ReviveKbridgeWeb.FilesLive do
   use ReviveKbridgeWeb, :live_view
 
-  alias ReviveKbridge.Anycubic.Uploader
   alias ReviveKbridge.{Files, Fleet, GcodeMeta, Jobs, Printers}
   alias ReviveKbridge.Printer.MqttClient
   alias ReviveKbridgeWeb.PrintDialog
@@ -222,14 +221,21 @@ defmodule ReviveKbridgeWeb.FilesLive do
       nil ->
         {:noreply, socket}
 
-      dialog ->
+          dialog ->
         dialog = PrintDialog.update_from_params(dialog, params)
         printer = Printers.get_printer(dialog.printer_id)
         missing = PrintDialog.missing_compatible_count(dialog)
+        st = printer && Fleet.get_state(printer.id)
 
         cond do
           is_nil(printer) ->
             {:noreply, put_flash(socket, :error, "Printer no longer exists")}
+
+          st && st.upload_progress != nil ->
+            {:noreply,
+             socket
+             |> assign(:print_dialog, dialog)
+             |> put_flash(:error, "A transfer to #{printer.name} is already in progress")}
 
           dialog.loaded_slots != [] and missing > 0 ->
             {:noreply,
@@ -238,27 +244,30 @@ defmodule ReviveKbridgeWeb.FilesLive do
              |> put_flash(:error, "Assign compatible loaded slots for all #{missing} used filament channel(s)")}
 
           true ->
-            st = Fleet.get_state(printer.id)
             gf = dialog.file
-
-            if st && st.upload_url != "" do
-              _ = Uploader.upload_gcode(printer.ip, st.upload_url, gf.storage_path, gf.filename)
-            end
-
             {_mapping, _excluded, opts} = PrintDialog.build_start_print_opts(dialog, printer)
-            _ = MqttClient.start_print(printer.id, opts)
-
-            Task.start(fn ->
-              Process.sleep(1_500)
-              _ = MqttClient.file_details(printer.id, gf.filename)
-            end)
 
             {:noreply,
              socket
              |> assign(:print_dialog, nil)
-             |> put_flash(:info, "Dispatched #{gf.filename} to #{printer.name}")}
+             |> start_async(:dispatch_print, fn ->
+               {Fleet.dispatch_print(printer, gf, opts), printer.name}
+             end)}
         end
     end
+  end
+
+  @impl true
+  def handle_async(:dispatch_print, {:ok, {{:ok, filename}, printer_name}}, socket) do
+    {:noreply, put_flash(socket, :info, "Dispatched #{filename} to #{printer_name}")}
+  end
+
+  def handle_async(:dispatch_print, {:ok, {{:error, {:upload_failed, reason}}, printer_name}}, socket) do
+    {:noreply, put_flash(socket, :error, "Failed uploading to #{printer_name}: #{inspect(reason)}")}
+  end
+
+  def handle_async(:dispatch_print, {:exit, reason}, socket) do
+    {:noreply, put_flash(socket, :error, "Failed dispatching print: #{inspect(reason)}")}
   end
 
   @impl true
@@ -531,6 +540,16 @@ defmodule ReviveKbridgeWeb.FilesLive do
             On Printer
           </button>
         </div>
+      </div>
+
+      <%!-- Live G-Code Transfer Indicator(s) --%>
+      <div :if={Enum.any?(assigns[:nav_printers] || [], & &1.upload_progress)} class="space-y-3">
+        <.upload_progress_banner
+          :for={p <- Enum.filter(assigns[:nav_printers] || [], & &1.upload_progress)}
+          id={"files-upload-progress-#{p.printer_id}"}
+          progress={p.upload_progress}
+          printer_name={p.name}
+        />
       </div>
 
       <%!-- Bridge Library Tab --%>

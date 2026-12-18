@@ -5,8 +5,9 @@ defmodule ReviveKbridge.Moonraker.Router do
   """
 
   use Plug.Router
+  require Logger
 
-  alias ReviveKbridge.Anycubic.{Protocol, Uploader}
+  alias ReviveKbridge.Anycubic.Protocol
   alias ReviveKbridge.{Files, Fleet}
   alias ReviveKbridge.Moonraker.{Objects, Socket}
   alias ReviveKbridge.Printer.{Camera, MqttClient, State}
@@ -444,114 +445,140 @@ defmodule ReviveKbridge.Moonraker.Router do
         if not printable_ext?(remote_name) do
           json_resp(conn, 400, %{"error" => "only .gcode and .bgcode files are allowed"})
         else
-          binary = File.read!(tmp_path)
-          {:ok, gf} = Files.store_upload(remote_name, binary)
           pid = conn.assigns.printer_id
-          s = Fleet.get_state(pid)
+          binary = File.read!(tmp_path)
+          started_ms = System.monotonic_time(:millisecond)
 
-          host_hdr = conn |> get_req_header("host") |> List.first() || "127.0.0.1:#{s.moonraker_port}"
-          serve_url = "http://#{host_hdr}/serve/#{URI.encode(gf.filename)}"
-
-          State.record_upload(pid, %{
-            last_uploaded_file: gf.filename,
-            last_upload_url: serve_url,
-            last_upload_md5: gf.md5,
-            last_upload_size: gf.size_bytes,
-            slicer_time: gf.est_print_time_sec,
-            layer_height: gf.layer_height,
-            first_layer_height: gf.first_layer_height,
-            thumbnail_b64: gf.thumbnail_b64
+          State.set_upload_progress(pid, %{
+            filename: remote_name,
+            phase: :preparing,
+            sent_bytes: 0,
+            total_bytes: byte_size(binary),
+            speed_bps: 0,
+            started_at_ms: started_ms
           })
 
-          if s.upload_url != "" do
-            _ = Uploader.upload_gcode(s.ip, s.upload_url, gf.storage_path, gf.filename)
-          end
+          upload_outcome =
+            try do
+              {:ok, gf} = Files.store_upload(remote_name, binary)
+              s = Fleet.get_state(pid)
 
-          Task.start(fn -> MqttClient.file_details(pid, gf.filename) end)
+              host_hdr =
+                conn |> get_req_header("host") |> List.first() || "127.0.0.1:#{s.moonraker_port}"
 
-          auto_print =
-            String.downcase(to_string(conn.body_params["print"] || conn.query_params["print"] || "false")) ==
-              "true"
+              serve_url = "http://#{host_hdr}/serve/#{URI.encode(gf.filename)}"
 
-          extra_resp =
-            if auto_print do
-              case Protocol.check_filament_mismatch(gf.gcode_filaments, s.ams_slots) do
-                [_ | _] = mismatches ->
-                  State.record_upload(pid, %{file_ready: gf.filename, filament_mismatch: mismatches})
-                  %{"filament_mismatch" => true, "mismatch_details" => mismatches}
+              State.record_upload(pid, %{
+                last_uploaded_file: gf.filename,
+                last_upload_url: serve_url,
+                last_upload_md5: gf.md5,
+                last_upload_size: gf.size_bytes,
+                slicer_time: gf.est_print_time_sec,
+                layer_height: gf.layer_height,
+                first_layer_height: gf.first_layer_height,
+                thumbnail_b64: gf.thumbnail_b64
+              })
 
-                [] ->
-                  State.record_upload(pid, %{file_ready: "", filament_mismatch: []})
-
-                  mapping =
-                    case Protocol.build_auto_ams_box_mapping(s.ams_slots, s.filament_mode, gf.gcode_filaments) do
-                      [] ->
-                        {channels, assignments} =
-                          Protocol.default_slot_assignments(gf.gcode_filaments, s.ams_slots)
-
-                        entries =
-                          channels
-                          |> Enum.with_index()
-                          |> Enum.map(fn {ch, idx} ->
-                            pidx = ch["slot_index"] || idx
-
-                            %{
-                              "paint_index" => pidx,
-                              "slot_index" => Map.get(assignments, pidx, -1),
-                              "is_used" => ch["is_used"] != false,
-                              "paint_color" => Protocol.hex_to_rgba(ch["color_hex"] || "#FFFFFF"),
-                              "material" => ch["material"] || "PLA"
-                            }
-                          end)
-
-                        Protocol.build_assigned_ams_box_mapping(entries, s.ams_slots, s.filament_mode)
-
-                      m ->
-                        m
-                    end
-
-                  _ =
-                    MqttClient.start_print(pid,
-                      filename: gf.filename,
-                      url: serve_url,
-                      md5: gf.md5,
-                      filesize: gf.size_bytes,
-                      ams_box_mapping: mapping,
-                      auto_leveling: if(s.printer_config[:auto_leveling], do: 1, else: 0),
-                      vibration_compensation: if(s.printer_config[:vibration_compensation], do: 1, else: 0)
-                    )
-
-                  %{}
+              case Fleet.upload_gcode_with_progress(pid, s.ip, s.upload_url, gf.storage_path, gf.filename) do
+                {:ok, _} -> {:ok, gf, s, host_hdr, serve_url}
+                {:error, reason} -> {:error, reason}
               end
-            else
-              State.record_upload(pid, %{file_ready: gf.filename, filament_mismatch: []})
-              %{}
+            after
+              State.set_upload_progress(pid, nil)
             end
 
-          body =
-            Map.merge(
-              %{
-                "done" => true,
-                "files" => %{
-                  "local" => %{
-                    "name" => gf.filename,
-                    "origin" => "local",
-                    "path" => gf.filename,
-                    "refs" => %{
-                      "download" => "http://#{host_hdr}/api/files/local/#{URI.encode(gf.filename)}",
-                      "resource" => "http://#{host_hdr}/api/files/local/#{URI.encode(gf.filename)}"
-                    }
-                  }
-                },
-                "result" => %{
-                  "item" => %{"path" => gf.filename, "root" => "gcodes"},
-                  "action" => "create_file"
-                }
-              },
-              extra_resp
-            )
+          case upload_outcome do
+            {:error, reason} ->
+              Logger.warning("[Moonraker #{pid}] Failed forwarding #{remote_name} to printer: #{inspect(reason)}")
+              json_resp(conn, 502, %{"error" => "printer upload failed: #{inspect(reason)}"})
 
-          json_resp(conn, 201, body)
+            {:ok, gf, s, host_hdr, serve_url} ->
+              Task.start(fn -> MqttClient.file_details(pid, gf.filename) end)
+
+              auto_print =
+                String.downcase(to_string(conn.body_params["print"] || conn.query_params["print"] || "false")) ==
+                  "true"
+
+              extra_resp =
+                if auto_print do
+                  case Protocol.check_filament_mismatch(gf.gcode_filaments, s.ams_slots) do
+                    [_ | _] = mismatches ->
+                      State.record_upload(pid, %{file_ready: gf.filename, filament_mismatch: mismatches})
+                      %{"filament_mismatch" => true, "mismatch_details" => mismatches}
+
+                    [] ->
+                      State.record_upload(pid, %{file_ready: "", filament_mismatch: []})
+
+                      mapping =
+                        case Protocol.build_auto_ams_box_mapping(s.ams_slots, s.filament_mode, gf.gcode_filaments) do
+                          [] ->
+                            {channels, assignments} =
+                              Protocol.default_slot_assignments(gf.gcode_filaments, s.ams_slots)
+
+                            entries =
+                              channels
+                              |> Enum.with_index()
+                              |> Enum.map(fn {ch, idx} ->
+                                pidx = ch["slot_index"] || idx
+
+                                %{
+                                  "paint_index" => pidx,
+                                  "slot_index" => Map.get(assignments, pidx, -1),
+                                  "is_used" => ch["is_used"] != false,
+                                  "paint_color" => Protocol.hex_to_rgba(ch["color_hex"] || "#FFFFFF"),
+                                  "material" => ch["material"] || "PLA"
+                                }
+                              end)
+
+                            Protocol.build_assigned_ams_box_mapping(entries, s.ams_slots, s.filament_mode)
+
+                          m ->
+                            m
+                        end
+
+                      _ =
+                        MqttClient.start_print(pid,
+                          filename: gf.filename,
+                          url: serve_url,
+                          md5: gf.md5,
+                          filesize: gf.size_bytes,
+                          ams_box_mapping: mapping,
+                          auto_leveling: if(s.printer_config[:auto_leveling], do: 1, else: 0),
+                          vibration_compensation: if(s.printer_config[:vibration_compensation], do: 1, else: 0)
+                        )
+
+                      %{}
+                  end
+                else
+                  State.record_upload(pid, %{file_ready: gf.filename, filament_mismatch: []})
+                  %{}
+                end
+
+              body =
+                Map.merge(
+                  %{
+                    "done" => true,
+                    "files" => %{
+                      "local" => %{
+                        "name" => gf.filename,
+                        "origin" => "local",
+                        "path" => gf.filename,
+                        "refs" => %{
+                          "download" => "http://#{host_hdr}/api/files/local/#{URI.encode(gf.filename)}",
+                          "resource" => "http://#{host_hdr}/api/files/local/#{URI.encode(gf.filename)}"
+                        }
+                      }
+                    },
+                    "result" => %{
+                      "item" => %{"path" => gf.filename, "root" => "gcodes"},
+                      "action" => "create_file"
+                    }
+                  },
+                  extra_resp
+                )
+
+              json_resp(conn, 201, body)
+          end
         end
 
       _ ->

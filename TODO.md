@@ -12,7 +12,17 @@ Tracking remaining fixes, camera stabilization, and feature parity items with or
 
 ---
 
-## 2. Spoolman Integration
+## 2. Large G-Code Uploads (30 MB+ — Replicated 75 MB & Streamed)
+> Replicated on a real 75 MB plate; `:gen_tcp` upload now streams from disk in 64 KB chunks with throttled live progress UI across Cockpit, G-Code Library, Fleet, and navbar.
+- [x] Replicate and test 30 MB–200 MB `.gcode` / `.bgcode` uploads from OrcaSlicer to Kobra X and Kobra 4 over LAN/Wi-Fi (verified 75 MB plate).
+- [x] Stream the multipart upload body from disk in 64 KB chunks over `:gen_tcp` in `ReviveKbridge.Anycubic.Uploader` with throttled progress callbacks instead of concatenating the entire file in RAM.
+- [x] Surface/log `Uploader.upload_gcode/4` errors in `Moonraker.Router` and non-blocking `Fleet.dispatch_print/4`.
+- [ ] Refresh stale `upload_url` session tokens automatically and retry once if printer HTTP upload rejects an expired `?s=` token.
+- [x] Bound `GcodeMeta` thumbnail and `EXCLUDE_OBJECT_DEFINE` regex scans to header slices to avoid scanning whole 50–200 MB files.
+
+---
+
+## 3. Spoolman Integration
 - [ ] Add global/per-bridge Spoolman settings (`spoolman_url`, `enabled`, connection test action) persisted in SQLite settings.
 - [ ] Implement `ReviveKbridge.Integrations.Spoolman` HTTP client (`GET /api/v1/spool`, `PUT /api/v1/spool/:id/use`, health check).
 - [ ] Add **Assign Spool** picker inside Cockpit's Filament Slot Modal (`PrinterLive`) and persist `slot_index -> spool_id` mapping (stored per printer / via `State` KV).
@@ -21,7 +31,7 @@ Tracking remaining fixes, camera stabilization, and feature parity items with or
 
 ---
 
-## 3. Obico Integration (Moonraker-Obico / Spaghetti Detection)
+## 4. Obico Integration (Moonraker-Obico / Spaghetti Detection)
 - [ ] Audit Moonraker endpoints (`/printer/objects/query`, `/server/files/*`, `/printer/info`, `/webcam/*`) against `moonraker-obico` expectations for multi-printer ports (`7125`, `7126`, ...).
 - [ ] Ensure `GET /camera/:id/snapshot` and `GET /camera/:id/stream` respond reliably on demand without hitting firmware `:18088` `HTTP 429` limits (reuse already-open FLV/fMP4 keyframe or throttle reconnects).
 - [ ] Expose optional RTSP / raw H.264 stream relay helper for low-CPU `moonraker-obico` WebRTC ingestion.
@@ -30,7 +40,7 @@ Tracking remaining fixes, camera stabilization, and feature parity items with or
 
 ---
 
-## 4. Smart Power Switch
+## 5. Smart Power Switch
 > Note: Basic `power_on_url` / `power_off_url` fields and `Fleet.toggle_power/2` HTTP calls exist; wire full switch drivers, Moonraker API, UI, and cooldown automation.
 - [ ] Support switch types per printer:
   - [ ] Shelly Gen1 (`/relay/0?turn=on|off`) & Gen2 RPC (`/rpc/Switch.Set?id=0&on=true|false`)
@@ -44,7 +54,7 @@ Tracking remaining fixes, camera stabilization, and feature parity items with or
 
 ---
 
-## 5. Home Assistant MQTT Discovery
+## 6. Home Assistant MQTT Discovery
 - [ ] Add external MQTT broker configuration (`host`, `port`, `username`, `password`, `tls`, `discovery_prefix`, `enabled`) using pure-Elixir `MqttCodec` / supervision worker.
 - [ ] Publish Home Assistant MQTT Discovery configs per printer (`homeassistant/<component>/revive_kbridge_<printer_id>_<entity>/config`) with shared `device` identifiers & LWT availability (`offline`/`online`).
 - [ ] Publish sensors & binary sensors:
@@ -60,7 +70,7 @@ Tracking remaining fixes, camera stabilization, and feature parity items with or
 
 ---
 
-## 6. OrcaSlicer Filament Sync & Profile Matching
+## 7. OrcaSlicer Filament Sync & Profile Matching
 > Note: Stock OrcaSlicer `lane_data` (`lane0..laneN`), Happy Hare `mmu` arrays, and `/server/files/directory` endpoints are implemented.
 - [x] Audit & implement live filament **Sync** for stock OrcaSlicer (`GET /server/database/item?namespace=lane_data`, `printer.objects.query` `mmu` gate arrays, and `/server/files/directory`).
 - [ ] Support writing slot edits back cleanly when OrcaSlicer posts `lane_data` updates (`POST /server/database/item`) or triggers Moonraker filament sync actions.
@@ -70,7 +80,7 @@ Tracking remaining fixes, camera stabilization, and feature parity items with or
 
 ---
 
-## 7. Secondary UI Polish
+## 8. Secondary UI Polish
 - [ ] **Bulk selection & batch delete** in `/files` (**Bridge Library** & **On Printer** tabs).
 - [ ] **Live Temperature History Chart** on Printer Cockpit (`nozzle` + `bed` rolling 60-point sparkline/chart).
 - [ ] **Multi-language UI (i18n)** via Gettext (`en`, `de`, `es`, `fr`, `it`, `zh-cn`).

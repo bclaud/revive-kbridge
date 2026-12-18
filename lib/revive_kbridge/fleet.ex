@@ -5,7 +5,7 @@ defmodule ReviveKbridge.Fleet do
   """
 
   require Logger
-  alias ReviveKbridge.Anycubic.Credentials
+  alias ReviveKbridge.Anycubic.{Credentials, Uploader}
   alias ReviveKbridge.Printer.{MqttClient, State}
   alias ReviveKbridge.Printer.Supervisor, as: PrinterSupervisor
   alias ReviveKbridge.Printers
@@ -148,6 +148,62 @@ defmodule ReviveKbridge.Fleet do
       Req.get(url, receive_timeout: 5_000)
     else
       {:error, :power_url_not_configured}
+    end
+  end
+
+  @doc """
+  Streams a stored G-code file to the printer's HTTP upload endpoint while
+  broadcasting throttled transfer progress on `ReviveKbridge.Printer.State`.
+  """
+  def upload_gcode_with_progress(_printer_id, _ip, "", _storage_path, _filename), do: {:ok, :skipped}
+  def upload_gcode_with_progress(_printer_id, _ip, nil, _storage_path, _filename), do: {:ok, :skipped}
+
+  def upload_gcode_with_progress(printer_id, ip, upload_url, storage_path, filename) do
+    started_ms = System.monotonic_time(:millisecond)
+
+    try do
+      Uploader.upload_gcode(ip, upload_url, storage_path, filename,
+        on_progress: fn progress ->
+          State.set_upload_progress(
+            printer_id,
+            Map.merge(progress, %{filename: filename, started_at_ms: started_ms})
+          )
+        end
+      )
+    after
+      State.set_upload_progress(printer_id, nil)
+    end
+  end
+
+  @doc """
+  Uploads (when needed) and starts a print job, clearing `file_ready` and
+  scheduling a follow-up `file_details` query on success.
+  """
+  def dispatch_print(%Printer{} = printer, gf, start_opts, already_uploaded? \\ false) do
+    st = get_state(printer.id)
+    upload_url = (st && st.upload_url) || ""
+
+    upload_result =
+      if already_uploaded? or upload_url == "" do
+        {:ok, :skipped}
+      else
+        upload_gcode_with_progress(printer.id, printer.ip, upload_url, gf.storage_path, gf.filename)
+      end
+
+    case upload_result do
+      {:ok, _} ->
+        _ = MqttClient.start_print(printer.id, start_opts)
+        _ = State.clear_file_ready(printer.id)
+
+        Task.start(fn ->
+          Process.sleep(1_500)
+          _ = MqttClient.file_details(printer.id, gf.filename)
+        end)
+
+        {:ok, gf.filename}
+
+      {:error, reason} ->
+        {:error, {:upload_failed, reason}}
     end
   end
 

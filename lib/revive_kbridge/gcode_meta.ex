@@ -164,9 +164,11 @@ defmodule ReviveKbridge.GcodeMeta do
   end
 
   defp extract_thumbnail(data) when is_binary(data) do
+    scan_slice = header_slice(data, 2_097_152)
+
     Regex.scan(
       ~r/;\s*thumbnail(?:_(?:PNG|JPG))?\s+begin\b[^\n]*\r?\n(.*?);\s*thumbnail(?:_(?:PNG|JPG))?\s+end\b/s,
-      data
+      scan_slice
     )
     |> Enum.map(fn [_, block] ->
       block
@@ -285,9 +287,13 @@ defmodule ReviveKbridge.GcodeMeta do
       []
     else
       used_body =
-        Regex.scan(~r/^[ \t]*T(\d+)\b/m, data)
-        |> Enum.map(fn [_, n] -> String.to_integer(n) end)
-        |> MapSet.new()
+        if total > 1 do
+          Regex.scan(~r/^[ \t]*T(\d+)\b/m, data)
+          |> Enum.map(fn [_, n] -> String.to_integer(n) end)
+          |> MapSet.new()
+        else
+          MapSet.new()
+        end
 
       used_header =
         parsed.order
@@ -316,8 +322,13 @@ defmodule ReviveKbridge.GcodeMeta do
   end
 
   defp extract_exclude_objects(data) do
-    Regex.scan(~r/^EXCLUDE_OBJECT_DEFINE\s+NAME=([^\s]+)/m, data)
+    scan_slice = header_slice(data, 2_097_152)
+
+    Regex.scan(~r/^EXCLUDE_OBJECT_DEFINE\s+NAME=([^\s]+)/m, scan_slice)
     |> Enum.map(fn [_, name] -> String.trim(name) end)
     |> Enum.uniq()
   end
+
+  defp header_slice(data, limit) when byte_size(data) > limit, do: binary_part(data, 0, limit)
+  defp header_slice(data, _limit), do: data
 end

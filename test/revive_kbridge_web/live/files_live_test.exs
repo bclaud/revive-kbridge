@@ -100,6 +100,29 @@ defmodule ReviveKbridgeWeb.FilesLiveTest do
     assert cockpit_html =~ "demo_plate.gcode"
     assert cockpit_html =~ "data:image/png;base64,#{b64}"
 
+    # Simulate throttled upload progress and verify Cockpit displays loading card then clears it
+    State.set_upload_progress(printer.id, %{
+      filename: "huge_75mb.gcode",
+      phase: :uploading,
+      sent_bytes: 39_321_600,
+      total_bytes: 78_643_200,
+      speed_bps: 3_500_000,
+      started_at_ms: 0
+    })
+
+    _ = State.get(printer.id)
+    Process.sleep(50)
+    upload_html = render(cockpit_view)
+    assert upload_html =~ "upload-progress-card"
+    assert upload_html =~ "huge_75mb.gcode"
+    assert upload_html =~ "50%"
+    assert upload_html =~ "Transferring to Preview Test Kobra"
+
+    State.set_upload_progress(printer.id, nil)
+    _ = State.get(printer.id)
+    Process.sleep(50)
+    refute render(cockpit_view) =~ "upload-progress-card"
+
     cockpit_view |> element("button[phx-click=open_preview][phx-value-id='#{gf.id}']", "demo_plate.gcode") |> render_click()
     assert render(cockpit_view) =~ "cockpit-preview-modal"
 

@@ -312,6 +312,38 @@ defmodule ReviveKbridgeWeb.FleetLive do
             </div>
 
             <div
+              :if={st.upload_progress}
+              id={"fleet-upload-progress-#{st.printer_id}"}
+              class="rounded-xl border border-sky-500/40 bg-sky-950/30 p-3 space-y-2"
+            >
+              <% up = st.upload_progress %>
+              <% up_total = max(0, up[:total_bytes] || 0) %>
+              <% up_sent = max(0, min(up_total, up[:sent_bytes] || 0)) %>
+              <% up_pct = upload_percent(up) %>
+              <div class="flex items-center justify-between gap-2 text-xs">
+                <span class="flex items-center gap-2 min-w-0 font-medium text-sky-200">
+                  <svg class="h-3.5 w-3.5 shrink-0 animate-spin text-sky-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle>
+                    <path class="opacity-85" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"></path>
+                  </svg>
+                  <span class="truncate"><%= up[:filename] || "Transferring…" %></span>
+                </span>
+                <span class="shrink-0 font-mono font-semibold text-white"><%= up_pct %>%</span>
+              </div>
+              <div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  class={"h-full bg-sky-500 transition-all duration-200 #{if up[:phase] in [:preparing, :processing], do: "animate-pulse"}"}
+                  style={"width: #{if up[:phase] == :preparing and up_pct == 0, do: 100, else: up_pct}%"}
+                >
+                </div>
+              </div>
+              <div class="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+                <span><%= format_bytes(up_sent) %> / <%= format_bytes(up_total) %></span>
+                <span :if={sp = format_speed(up[:speed_bps])} class="text-sky-300"><%= sp %></span>
+              </div>
+            </div>
+
+            <div
               :if={st.print_state in ["printing", "paused"] or st.filename != ""}
               class="rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 space-y-2"
             >

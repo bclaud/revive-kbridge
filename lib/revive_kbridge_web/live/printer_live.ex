@@ -1,7 +1,7 @@
 defmodule ReviveKbridgeWeb.PrinterLive do
   use ReviveKbridgeWeb, :live_view
 
-  alias ReviveKbridge.Anycubic.{Models, Protocol, Uploader}
+  alias ReviveKbridge.Anycubic.{Models, Protocol}
   alias ReviveKbridge.{Files, Fleet, GcodeMeta, Printers}
   alias ReviveKbridge.Printer.{Camera, MqttClient, State}
   alias ReviveKbridgeWeb.PrintDialog
@@ -132,6 +132,19 @@ defmodule ReviveKbridgeWeb.PrinterLive do
      |> assign(:skip_loading, false)
      |> assign(:skip_objects_list, objs)
      |> assign(:skip_svg, svg)}
+  end
+
+  @impl true
+  def handle_async(:dispatch_print, {:ok, {:ok, filename}}, socket) do
+    {:noreply, put_flash(socket, :info, "Sent #{filename} to #{socket.assigns.printer.name}")}
+  end
+
+  def handle_async(:dispatch_print, {:ok, {:error, {:upload_failed, reason}}}, socket) do
+    {:noreply, put_flash(socket, :error, "Failed uploading to printer: #{inspect(reason)}")}
+  end
+
+  def handle_async(:dispatch_print, {:exit, reason}, socket) do
+    {:noreply, put_flash(socket, :error, "Failed dispatching print: #{inspect(reason)}")}
   end
 
   @impl true
@@ -479,34 +492,38 @@ defmodule ReviveKbridgeWeb.PrinterLive do
       dialog ->
         dialog = PrintDialog.update_from_params(dialog, params)
         missing = PrintDialog.missing_compatible_count(dialog)
+        printer = socket.assigns.printer
+        st = socket.assigns.st
 
-        if dialog.loaded_slots != [] and missing > 0 do
-          {:noreply,
-           socket
-           |> assign(:print_dialog, dialog)
-           |> put_flash(:error, "Assign compatible loaded slots for all #{missing} used filament channel(s)")}
-        else
-          printer = socket.assigns.printer
-          st = socket.assigns.st
-          gf = dialog.file
+        cond do
+          st.upload_progress != nil ->
+            {:noreply,
+             socket
+             |> assign(:print_dialog, dialog)
+             |> put_flash(:error, "A transfer to #{printer.name} is already in progress")}
 
-          if st.upload_url != "" do
-            _ = Uploader.upload_gcode(printer.ip, st.upload_url, gf.storage_path, gf.filename)
-          end
+          dialog.loaded_slots != [] and missing > 0 ->
+            {:noreply,
+             socket
+             |> assign(:print_dialog, dialog)
+             |> put_flash(:error, "Assign compatible loaded slots for all #{missing} used filament channel(s)")}
 
-          {_mapping, _excluded, opts} = PrintDialog.build_start_print_opts(dialog, printer)
-          _ = MqttClient.start_print(printer.id, opts)
-          _ = State.clear_file_ready(printer.id)
+          true ->
+            gf = dialog.file
 
-          Task.start(fn ->
-            Process.sleep(1_500)
-            _ = MqttClient.file_details(printer.id, gf.filename)
-          end)
+            already_uploaded? =
+              st.file_ready == gf.filename and
+                st.last_uploaded_file == gf.filename and
+                st.last_upload_md5 == gf.md5
 
-          {:noreply,
-           socket
-           |> assign(:print_dialog, nil)
-           |> put_flash(:info, "Sent #{gf.filename} to #{printer.name}")}
+            {_mapping, _excluded, opts} = PrintDialog.build_start_print_opts(dialog, printer)
+
+            {:noreply,
+             socket
+             |> assign(:print_dialog, nil)
+             |> start_async(:dispatch_print, fn ->
+               Fleet.dispatch_print(printer, gf, opts, already_uploaded?)
+             end)}
         end
     end
   end
@@ -678,6 +695,14 @@ defmodule ReviveKbridgeWeb.PrinterLive do
         </div>
       </div>
 
+      <%!-- Live G-Code Transfer Indicator --%>
+      <.upload_progress_banner
+        :if={@st.upload_progress}
+        id="upload-progress-card"
+        progress={@st.upload_progress}
+        printer_name={@st.name}
+      />
+
       <%!-- Ready-to-Print Banner (uploaded via Moonraker, waiting to start) --%>
       <%= if not @printing_active? and @st.file_ready != "" do %>
         <% ready_gf = Enum.find(@files, &(&1.filename == @st.file_ready)) %>
@@ -695,7 +720,8 @@ defmodule ReviveKbridgeWeb.PrinterLive do
                 type="button"
                 phx-click="print_file"
                 phx-value-file_id={ready_gf.id}
-                class="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+                disabled={@st.upload_progress != nil}
+                class="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 ▶ Map Slots &amp; Print
               </button>
@@ -703,7 +729,8 @@ defmodule ReviveKbridgeWeb.PrinterLive do
               <button
                 type="button"
                 phx-click="start_ready_direct"
-                class="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+                disabled={@st.upload_progress != nil}
+                class="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 ▶ Start Print
               </button>
