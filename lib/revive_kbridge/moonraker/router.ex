@@ -8,7 +8,7 @@ defmodule ReviveKbridge.Moonraker.Router do
   require Logger
 
   alias ReviveKbridge.Anycubic.Protocol
-  alias ReviveKbridge.{Files, Fleet}
+  alias ReviveKbridge.{Files, Fleet, GcodeAdapter}
   alias ReviveKbridge.Moonraker.{Objects, Socket}
   alias ReviveKbridge.Printer.{Camera, MqttClient, State}
 
@@ -110,7 +110,8 @@ defmodule ReviveKbridge.Moonraker.Router do
         "loaded_slot" => s.loaded_slot,
         "ams_slots" => s.ams_slots,
         "ams_boxes" => s.ams_boxes,
-        "ace_drying" => s.ace_drying
+        "ace_drying" => s.ace_drying,
+        "adapt_kobra_gcode" => Map.get(s.printer_config, :adapt_kobra_gcode, true)
       })
     end)
   end
@@ -447,21 +448,46 @@ defmodule ReviveKbridge.Moonraker.Router do
         else
           pid = conn.assigns.printer_id
           binary = File.read!(tmp_path)
+          s = Fleet.get_state(pid)
+          adapt? = if s, do: Map.get(s.printer_config, :adapt_kobra_gcode, true) != false, else: true
+
+          {store_binary, adapt_stats} =
+            if adapt? do
+              GcodeAdapter.adapt(binary, remote_name)
+            else
+              {binary,
+               %{
+                 adapted?: false,
+                 accel_rewritten: 0,
+                 pa_rewritten: 0,
+                 metadata_injected?: false,
+                 m75_injected?: false,
+                 z_sync_injected?: false,
+                 skipped_binary?: false
+               }}
+            end
+
+          if adapt_stats.adapted? do
+            Logger.info(
+              "[Moonraker #{pid}] Adapted #{remote_name} for Kobra firmware (M204: #{adapt_stats.accel_rewritten}, M900: #{adapt_stats.pa_rewritten}, meta: #{adapt_stats.metadata_injected?}, M75: #{adapt_stats.m75_injected?}, Z-sync: #{adapt_stats.z_sync_injected?})"
+            )
+          end
+
           started_ms = System.monotonic_time(:millisecond)
 
           State.set_upload_progress(pid, %{
             filename: remote_name,
             phase: :preparing,
             sent_bytes: 0,
-            total_bytes: byte_size(binary),
+            total_bytes: byte_size(store_binary),
             speed_bps: 0,
             started_at_ms: started_ms
           })
 
           upload_outcome =
             try do
-              {:ok, gf} = Files.store_upload(remote_name, binary)
-              s = Fleet.get_state(pid)
+              {:ok, gf} = Files.store_upload(remote_name, store_binary)
+              s = s || Fleet.get_state(pid)
 
               host_hdr =
                 conn |> get_req_header("host") |> List.first() || "127.0.0.1:#{s.moonraker_port}"

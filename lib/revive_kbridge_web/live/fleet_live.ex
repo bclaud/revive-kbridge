@@ -19,6 +19,7 @@ defmodule ReviveKbridgeWeb.FleetLive do
      |> assign(:scanning, false)
      |> assign(:scan_done, false)
      |> assign(:discovered, [])
+     |> assign(:stop_print_printer_id, nil)
      |> assign(:pair_form, to_form(%{"ip" => "", "name" => "", "moonraker_port" => ""}, as: :pair))
      |> assign(
        :manual_form,
@@ -44,18 +45,41 @@ defmodule ReviveKbridgeWeb.FleetLive do
         if st.printer_id == updated.printer_id, do: updated, else: st
       end)
 
+    stop_print_printer_id =
+      if socket.assigns.stop_print_printer_id == updated.printer_id and
+           not Protocol.active_print?(updated) do
+        nil
+      else
+        socket.assigns.stop_print_printer_id
+      end
+
     {:noreply,
      socket
      |> assign(:states, states)
+     |> assign(:stop_print_printer_id, stop_print_printer_id)
      |> assign(:online_summary, online_summary(states))}
   end
 
   def handle_info(:fleet_changed, socket) do
     states = Fleet.list_states()
 
+    stop_print_printer_id =
+      case socket.assigns.stop_print_printer_id do
+        nil ->
+          nil
+
+        id ->
+          if Enum.any?(states, &(&1.printer_id == id and Protocol.active_print?(&1))) do
+            id
+          else
+            nil
+          end
+      end
+
     {:noreply,
      socket
      |> assign(:states, states)
+     |> assign(:stop_print_printer_id, stop_print_printer_id)
      |> assign(:online_summary, online_summary(states))}
   end
 
@@ -183,9 +207,39 @@ defmodule ReviveKbridgeWeb.FleetLive do
     {:noreply, socket}
   end
 
-  def handle_event("cancel_print", %{"id" => id_str}, socket) do
-    MqttClient.cancel(String.to_integer(id_str))
-    {:noreply, socket}
+  def handle_event("open_stop_print_modal", %{"id" => id_str}, socket) do
+    with {id, ""} <- Integer.parse(id_str),
+         st when not is_nil(st) <-
+           Enum.find(socket.assigns.states, &(&1.printer_id == id and Protocol.active_print?(&1))) do
+      {:noreply, assign(socket, :stop_print_printer_id, id)}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("close_stop_print_modal", _params, socket) do
+    {:noreply, assign(socket, :stop_print_printer_id, nil)}
+  end
+
+  def handle_event("confirm_stop_print", _params, socket) do
+    case socket.assigns.stop_print_printer_id do
+      nil ->
+        {:noreply, socket}
+
+      id ->
+        name =
+          case Enum.find(socket.assigns.states, &(&1.printer_id == id)) do
+            nil -> "printer"
+            st -> st.name
+          end
+
+        MqttClient.cancel(id)
+
+        {:noreply,
+         socket
+         |> assign(:stop_print_printer_id, nil)
+         |> put_flash(:info, "Stop print command sent to #{name}")}
+    end
   end
 
   def handle_event("toggle_light", %{"id" => id_str, "on" => on_str}, socket) do
@@ -208,6 +262,18 @@ defmodule ReviveKbridgeWeb.FleetLive do
 
   @impl true
   def render(assigns) do
+    stop_print_target =
+      if assigns.stop_print_printer_id do
+        Enum.find(
+          assigns.states,
+          &(&1.printer_id == assigns.stop_print_printer_id and Protocol.active_print?(&1))
+        )
+      else
+        nil
+      end
+
+    assigns = assign(assigns, :stop_print_target, stop_print_target)
+
     ~H"""
     <div class="space-y-6">
       <div class="flex flex-wrap items-center justify-between gap-4">
@@ -424,9 +490,8 @@ defmodule ReviveKbridgeWeb.FleetLive do
               <button
                 :if={Protocol.active_print?(st)}
                 type="button"
-                phx-click="cancel_print"
+                phx-click="open_stop_print_modal"
                 phx-value-id={st.printer_id}
-                data-confirm={"Stop active print on #{st.name}?"}
                 class="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-200 hover:bg-rose-500/20 cursor-pointer"
               >
                 Stop
@@ -665,6 +730,8 @@ defmodule ReviveKbridgeWeb.FleetLive do
           </.form>
         </div>
       </div>
+
+      <.stop_print_modal target={@stop_print_target} />
     </div>
     """
   end

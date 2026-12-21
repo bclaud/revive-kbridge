@@ -194,4 +194,72 @@ defmodule ReviveKbridgeWeb.CoreComponents do
   end
 
   def slot_rgb_hex(_), do: "#64748b"
+
+  attr :target, :map, default: nil
+  attr :cancel_event, :string, default: "close_stop_print_modal"
+  attr :confirm_event, :string, default: "confirm_stop_print"
+
+  def stop_print_modal(assigns) do
+    ~H"""
+    <div
+      :if={@target}
+      id="stop-print-modal"
+      phx-window-keydown={@cancel_event}
+      phx-key="Escape"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="stop-print-modal-title"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+    >
+      <% pct = min(100, max(0, round((@target.progress || 0) * 100))) %>
+      <% filename = if (@target.filename || "") != "", do: @target.filename, else: "Active Print" %>
+      <div class="w-full max-w-md rounded-2xl border border-rose-500/40 bg-slate-900 p-6 shadow-2xl space-y-4">
+        <div class="flex items-start justify-between gap-3">
+          <h2 id="stop-print-modal-title" class="text-base font-semibold text-white">
+            Stop Active Print?
+          </h2>
+          <button
+            type="button"
+            phx-click={@cancel_event}
+            class="rounded-lg px-2 py-1 text-sm text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+
+        <p class="text-xs leading-relaxed text-slate-300">
+          Are you sure you want to stop the active print on <span class="font-semibold text-white"><%= @target.name %></span>? This cannot be undone and the print cannot be resumed.
+        </p>
+
+        <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-1 text-xs">
+          <p class="truncate font-medium text-white" title={filename}><%= filename %></p>
+          <div class="flex flex-wrap items-center gap-3 text-slate-400">
+            <span class="font-mono font-semibold text-rose-300"><%= pct %>%</span>
+            <span :if={(@target.total_layers || 0) > 0}>
+              Layer <%= @target.curr_layer %> / <%= @target.total_layers %>
+            </span>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 border-t border-slate-800 pt-4">
+          <button
+            type="button"
+            phx-click={@cancel_event}
+            class="rounded-lg bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
+          >
+            Keep Printing
+          </button>
+          <button
+            type="button"
+            phx-click={@confirm_event}
+            phx-value-id={@target.printer_id}
+            class="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500 cursor-pointer"
+          >
+            ■ Yes, Stop Print
+          </button>
+        </div>
+      </div>
+    </div>
+    """
+  end
 end

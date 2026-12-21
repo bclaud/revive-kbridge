@@ -16,6 +16,7 @@ defmodule ReviveKbridge.Printers.Printer do
     field :auto_leveling, :boolean, default: true
     field :vibration_compensation, :boolean, default: false
     field :camera_on_print, :boolean, default: false
+    field :adapt_kobra_gcode, :boolean, default: true
     field :poll_interval_sec, :integer, default: 3
     field :power_on_url, :string, default: ""
     field :power_off_url, :string, default: ""
@@ -37,6 +38,7 @@ defmodule ReviveKbridge.Printers.Printer do
     :auto_leveling,
     :vibration_compensation,
     :camera_on_print,
+    :adapt_kobra_gcode,
     :poll_interval_sec,
     :power_on_url,
     :power_off_url,

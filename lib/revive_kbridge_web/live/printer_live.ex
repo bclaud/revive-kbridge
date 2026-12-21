@@ -68,6 +68,7 @@ defmodule ReviveKbridgeWeb.PrinterLive do
        |> assign(:skip_selected, MapSet.new())
        |> assign(:skip_objects_list, [])
        |> assign(:skip_svg, "")
+       |> assign(:show_stop_print_modal, false)
        |> assign(:jog_step, 1.0)
        |> assign(:jog_custom_step, "")
        |> assign(:last_motion_msg, nil)
@@ -95,6 +96,13 @@ defmodule ReviveKbridgeWeb.PrinterLive do
         socket
         |> assign(:dismissed_ready_file, nil)
         |> assign(:files, Files.list_files())
+      else
+        socket
+      end
+
+    socket =
+      if socket.assigns.show_stop_print_modal and not Protocol.active_print?(updated) do
+        assign(socket, :show_stop_print_modal, false)
       else
         socket
       end
@@ -268,9 +276,25 @@ defmodule ReviveKbridgeWeb.PrinterLive do
     {:noreply, put_flash(socket, :info, "Resume command sent")}
   end
 
-  def handle_event("cancel_print", _params, socket) do
-    MqttClient.cancel(socket.assigns.printer.id)
-    {:noreply, put_flash(socket, :info, "Stop print command sent")}
+  def handle_event("open_stop_print_modal", _params, socket) do
+    {:noreply, assign(socket, :show_stop_print_modal, Protocol.active_print?(socket.assigns.st))}
+  end
+
+  def handle_event("close_stop_print_modal", _params, socket) do
+    {:noreply, assign(socket, :show_stop_print_modal, false)}
+  end
+
+  def handle_event("confirm_stop_print", _params, socket) do
+    if socket.assigns.show_stop_print_modal do
+      MqttClient.cancel(socket.assigns.printer.id)
+
+      {:noreply,
+       socket
+       |> assign(:show_stop_print_modal, false)
+       |> put_flash(:info, "Stop print command sent")}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_event("clear_file_ready", _params, socket) do
@@ -779,8 +803,7 @@ defmodule ReviveKbridgeWeb.PrinterLive do
             </button>
             <button
               type="button"
-              phx-click="cancel_print"
-              data-confirm="Stop active print job?"
+              phx-click="open_stop_print_modal"
               class="rounded-lg border border-rose-500/50 bg-rose-600/25 px-3 py-1.5 text-xs font-semibold text-rose-100 hover:bg-rose-600/40 cursor-pointer"
             >
               ■ Stop Print
@@ -1247,7 +1270,7 @@ defmodule ReviveKbridgeWeb.PrinterLive do
           </div>
         </div>
 
-        <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+        <div id="printer-settings" class="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
           <div class="flex items-center justify-between">
             <h2 class="text-sm font-semibold text-slate-200">Printer Settings (Live Update)</h2>
             <button
@@ -1289,6 +1312,22 @@ defmodule ReviveKbridgeWeb.PrinterLive do
                 <input type="checkbox" name="printer[camera_on_print]" value="true" checked={@settings_form[:camera_on_print].value} />
                 Camera Auto-Start
               </label>
+              <div class="inline-flex items-center gap-1.5">
+                <label class="inline-flex items-center gap-2 cursor-pointer">
+                  <input type="hidden" name="printer[adapt_kobra_gcode]" value="false" />
+                  <input type="checkbox" name="printer[adapt_kobra_gcode]" value="true" checked={@settings_form[:adapt_kobra_gcode].value} />
+                  <span>Adapt Kobra G-code (M204/M900)</span>
+                </label>
+                <span
+                  title="Rewrites OrcaSlicer Klipper SET_VELOCITY_LIMIT ACCEL= and SET_PRESSURE_ADVANCE ADVANCE= to M204 S and M900 K, synthesizes Anycubic flush-matrix/touchscreen metadata (paint_info, project_info, exclude_object, ams_info, statistics), injects M75 after initial T0, and prepends Layer-1 object-skip Z-sync — matching Anycubic Slicer Next 2.0.0.7 on Kobra X & Kobra 4 while keeping SQUARE_CORNER_VELOCITY intact and skipping .bgcode files."
+                  class="inline-flex h-4 w-4 items-center justify-center rounded-full border border-slate-600 text-[10px] font-semibold text-slate-400 cursor-help"
+                >
+                  ?
+                </span>
+                <.link navigate={~p"/gcode-adapter"} class="text-violet-400 hover:text-violet-300 hover:underline">
+                  Why?
+                </.link>
+              </div>
             </div>
             <button type="submit" class="w-full rounded-lg bg-violet-600 py-2 text-xs font-semibold text-white hover:bg-violet-500 cursor-pointer">
               Save Changes
@@ -1599,6 +1638,7 @@ defmodule ReviveKbridgeWeb.PrinterLive do
       </div>
 
       <PrintDialog.print_dialog dialog={@print_dialog} allow_printer_switch={false} />
+      <.stop_print_modal target={if @show_stop_print_modal and @printing_active?, do: @st, else: nil} />
     </div>
     """
   end

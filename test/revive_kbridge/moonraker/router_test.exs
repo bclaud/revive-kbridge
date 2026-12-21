@@ -179,4 +179,69 @@ defmodule ReviveKbridge.Moonraker.RouterTest do
     assert st.file_ready == "mismatch_test.gcode"
     assert length(st.filament_mismatch) == 1
   end
+
+  test "adapts Klipper G-code on upload when adapt_kobra_gcode is enabled and skips when disabled",
+       %{printer: printer, opts: opts} do
+    raw_gcode = """
+    ; gcode_flavor = klipper
+    ; layer_height = 0.2
+    SET_PRESSURE_ADVANCE ADVANCE=0.036; Override pressure advance value
+    SET_VELOCITY_LIMIT ACCEL=500 ACCEL_TO_DECEL=250 MINIMUM_CRUISE_RATIO=0.5
+    SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=9
+    G1 X10 Y10 E0.5
+    """
+
+    expected_adapted = """
+    ; gcode_flavor = klipper
+    ; layer_height = 0.2
+    M900 K0.036 ; Override pressure advance value
+    M204 S500
+    SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=9
+    G1 X10 Y10 E0.5
+    """
+
+    tmp = Path.join(System.tmp_dir!(), "adapt_#{System.unique_integer([:positive])}.gcode")
+    File.write!(tmp, raw_gcode)
+
+    on_exit(fn ->
+      File.rm(tmp)
+
+      for name <- ["adapt_on.gcode", "adapt_off.gcode"] do
+        if gf = ReviveKbridge.Files.get_file_by_filename(name), do: ReviveKbridge.Files.delete_file(gf)
+      end
+    end)
+
+    # Default enabled (adapt_kobra_gcode: true)
+    assert printer.adapt_kobra_gcode == true
+
+    c1 =
+      conn(:post, "/api/files/local", %{
+        "file" => %Plug.Upload{path: tmp, filename: "adapt_on.gcode"},
+        "path" => ""
+      })
+      |> Router.call(opts)
+
+    assert c1.status == 201
+    gf1 = ReviveKbridge.Files.get_file_by_filename("adapt_on.gcode")
+    assert File.read!(gf1.storage_path) == expected_adapted
+    assert gf1.size_bytes == byte_size(expected_adapted)
+    assert gf1.md5 == (:crypto.hash(:md5, expected_adapted) |> Base.encode16(case: :lower))
+
+    # Disable live on printer
+    {:ok, _updated} = ReviveKbridge.Fleet.update_printer(printer, %{adapt_kobra_gcode: false})
+    _ = State.get(printer.id)
+
+    c2 =
+      conn(:post, "/api/files/local", %{
+        "file" => %Plug.Upload{path: tmp, filename: "adapt_off.gcode"},
+        "path" => ""
+      })
+      |> Router.call(opts)
+
+    assert c2.status == 201
+    gf2 = ReviveKbridge.Files.get_file_by_filename("adapt_off.gcode")
+    assert File.read!(gf2.storage_path) == raw_gcode
+    assert gf2.size_bytes == byte_size(raw_gcode)
+    assert gf2.md5 == (:crypto.hash(:md5, raw_gcode) |> Base.encode16(case: :lower))
+  end
 end

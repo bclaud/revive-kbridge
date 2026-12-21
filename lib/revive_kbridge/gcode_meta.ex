@@ -166,22 +166,36 @@ defmodule ReviveKbridge.GcodeMeta do
   defp extract_thumbnail(data) when is_binary(data) do
     scan_slice = header_slice(data, 2_097_152)
 
-    Regex.scan(
-      ~r/;\s*thumbnail(?:_(?:PNG|JPG))?\s+begin\b[^\n]*\r?\n(.*?);\s*thumbnail(?:_(?:PNG|JPG))?\s+end\b/s,
-      scan_slice
-    )
-    |> Enum.map(fn [_, block] ->
-      block
-      |> String.split(~r/\r?\n/)
-      |> Enum.map(fn line ->
-        line
-        |> String.trim()
-        |> String.trim_leading(";")
-        |> String.trim()
+    thumbs =
+      Regex.scan(
+        ~r/;\s*thumbnail(?:_(?:PNG|JPG))?\s+begin\b([^\n]*)\r?\n(.*?);\s*thumbnail(?:_(?:PNG|JPG))?\s+end\b/s,
+        scan_slice
+      )
+      |> Enum.map(fn [_, meta, block] ->
+        b64 =
+          block
+          |> String.split(~r/\r?\n/)
+          |> Enum.map(fn line ->
+            line
+            |> String.trim()
+            |> String.trim_leading(";")
+            |> String.trim()
+          end)
+          |> Enum.join()
+
+        top? = Regex.match?(~r/\btop\b/i, meta)
+        {top?, b64}
       end)
-      |> Enum.join()
-    end)
-    |> Enum.reject(&(&1 == ""))
+      |> Enum.reject(fn {_top?, b64} -> b64 == "" end)
+
+    candidates =
+      case Enum.reject(thumbs, fn {top?, _} -> top? end) do
+        [] -> thumbs
+        preview_thumbs -> preview_thumbs
+      end
+
+    candidates
+    |> Enum.map(fn {_top?, b64} -> b64 end)
     |> Enum.max_by(&byte_size/1, fn -> "" end)
   end
 

@@ -1,7 +1,7 @@
 defmodule ReviveKbridgeWeb.FilesLive do
   use ReviveKbridgeWeb, :live_view
 
-  alias ReviveKbridge.{Files, Fleet, GcodeMeta, Jobs, Printers}
+  alias ReviveKbridge.{Files, Fleet, GcodeAdapter, GcodeMeta, Jobs, Printers}
   alias ReviveKbridge.Printer.MqttClient
   alias ReviveKbridgeWeb.PrintDialog
 
@@ -33,6 +33,7 @@ defmodule ReviveKbridgeWeb.FilesLive do
      |> assign(:printer_thumbs, %{})
      |> assign(:thumb_queue, [])
      |> assign(:thumb_inflight, nil)
+     |> assign(:adapt_kobra_gcode, true)
      |> allow_upload(:gcode, accept: ~w(.gcode .bgcode), max_entries: 5, max_file_size: 300_000_000)}
   end
 
@@ -120,21 +121,76 @@ defmodule ReviveKbridgeWeb.FilesLive do
     {:noreply, socket}
   end
 
-  def handle_event("validate_upload", _params, socket), do: {:noreply, socket}
+  def handle_event("validate_upload", params, socket) do
+    socket =
+      if Map.has_key?(params, "adapt_kobra_gcode") do
+        assign(socket, :adapt_kobra_gcode, params["adapt_kobra_gcode"] != "false")
+      else
+        socket
+      end
 
-  def handle_event("save_upload", _params, socket) do
+    {:noreply, socket}
+  end
+
+  def handle_event("save_upload", params, socket) do
+    adapt? = Map.get(params, "adapt_kobra_gcode", to_string(socket.assigns.adapt_kobra_gcode)) != "false"
+
     saved =
       consume_uploaded_entries(socket, :gcode, fn %{path: tmp_path}, entry ->
         binary = File.read!(tmp_path)
-        {:ok, gf} = Files.store_upload(entry.client_name, binary)
-        {:ok, gf}
+
+        {store_binary, stats} =
+          if adapt? do
+            GcodeAdapter.adapt(binary, entry.client_name)
+          else
+            {binary,
+             %{
+               adapted?: false,
+               accel_rewritten: 0,
+               pa_rewritten: 0,
+               metadata_injected?: false,
+               m75_injected?: false,
+               z_sync_injected?: false,
+               skipped_binary?: false
+             }}
+          end
+
+        {:ok, gf} = Files.store_upload(entry.client_name, store_binary)
+        {:ok, {gf, stats}}
       end)
+
+    {total_accel, total_pa, any_meta?, any_m75?, any_z?} =
+      Enum.reduce(saved, {0, 0, false, false, false}, fn {_gf, stats}, {acc_a, acc_p, m?, m75?, z?} ->
+        {
+          acc_a + stats.accel_rewritten,
+          acc_p + stats.pa_rewritten,
+          m? or stats.metadata_injected?,
+          m75? or stats.m75_injected?,
+          z? or stats.z_sync_injected?
+        }
+      end)
+
+    extras =
+      []
+      |> then(fn l -> if total_accel > 0, do: l ++ ["M204: #{total_accel}"], else: l end)
+      |> then(fn l -> if total_pa > 0, do: l ++ ["M900: #{total_pa}"], else: l end)
+      |> then(fn l -> if any_meta?, do: l ++ ["Anycubic metadata"], else: l end)
+      |> then(fn l -> if any_m75?, do: l ++ ["M75"], else: l end)
+      |> then(fn l -> if any_z?, do: l ++ ["Z-sync"], else: l end)
+
+    flash_msg =
+      if extras != [] do
+        "Uploaded #{length(saved)} file(s) (adapted #{Enum.join(extras, ", ")})"
+      else
+        "Uploaded #{length(saved)} file(s)"
+      end
 
     {:noreply,
      socket
+     |> assign(:adapt_kobra_gcode, adapt?)
      |> assign(:files, Files.list_files())
      |> assign(:latest_jobs, Jobs.latest_jobs_by_file())
-     |> put_flash(:info, "Uploaded #{length(saved)} file(s)")}
+     |> put_flash(:info, flash_msg)}
   end
 
   def handle_event("delete_file", %{"id" => id_str}, socket) do
@@ -556,9 +612,31 @@ defmodule ReviveKbridgeWeb.FilesLive do
       <div :if={@tab == :library} class="space-y-6">
         <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
           <form id="gcode-upload-form" phx-submit="save_upload" phx-change="validate_upload" class="flex flex-wrap items-center justify-between gap-4">
-            <div class="space-y-1">
+            <div class="space-y-2">
               <label class="block text-sm font-medium text-slate-200">Upload .gcode / .bgcode</label>
               <.live_file_input upload={@uploads.gcode} class="text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-800 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-slate-700" />
+              <div class="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                <label class="inline-flex items-center gap-2 cursor-pointer">
+                  <input type="hidden" name="adapt_kobra_gcode" value="false" />
+                  <input
+                    type="checkbox"
+                    name="adapt_kobra_gcode"
+                    value="true"
+                    checked={@adapt_kobra_gcode}
+                    class="rounded border-slate-600 bg-slate-950 text-violet-500"
+                  />
+                  <span>Adapt Klipper G-code (M204 / M900)</span>
+                </label>
+                <span
+                  title="Rewrites OrcaSlicer Klipper SET_VELOCITY_LIMIT ACCEL= and SET_PRESSURE_ADVANCE ADVANCE= to M204 S and M900 K, synthesizes Anycubic flush-matrix/touchscreen metadata (paint_info, project_info, exclude_object, ams_info, statistics), injects M75 after initial T0, and prepends Layer-1 object-skip Z-sync — matching Anycubic Slicer Next 2.0.0.7 on Kobra X & Kobra 4 while keeping SQUARE_CORNER_VELOCITY intact and skipping .bgcode files."
+                  class="inline-flex h-4 w-4 items-center justify-center rounded-full border border-slate-600 text-[10px] font-semibold text-slate-400 cursor-help"
+                >
+                  ?
+                </span>
+                <.link navigate={~p"/gcode-adapter"} class="text-violet-400 hover:text-violet-300 hover:underline">
+                  Why?
+                </.link>
+              </div>
             </div>
             <button
               type="submit"

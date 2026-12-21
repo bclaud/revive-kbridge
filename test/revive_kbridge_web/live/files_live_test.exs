@@ -262,4 +262,94 @@ defmodule ReviveKbridgeWeb.FilesLiveTest do
     refute render(view) =~ "print-dialog-modal"
     assert render(view) =~ "Ready to Print"
   end
+
+  test "Stop Print in Cockpit requires confirmation modal and auto-closes when print finishes", %{conn: conn} do
+    {:ok, printer} =
+      Printers.create_printer(%{
+        name: "Stop Modal Cockpit Kobra",
+        ip: "127.0.0.1",
+        moonraker_port: 17_135,
+        mode_id: "20030",
+        username: "u1",
+        password: "p1",
+        device_id: "dev_stop_cockpit"
+      })
+
+    {:ok, _} = Fleet.start_printer(printer)
+
+    on_exit(fn ->
+      Fleet.stop_printer(printer.id)
+    end)
+
+    {:ok, view, _initial_html} = live(conn, ~p"/printers/#{printer.id}")
+    Process.sleep(50)
+
+    State.apply_mqtt_message(printer.id, "print/report", %{
+      "state" => "printing",
+      "data" => %{
+        "filename" => "benchy_confirm.gcode",
+        "progress" => 37,
+        "curr_layer" => 15,
+        "total_layers" => 120,
+        "remain_time" => 40,
+        "taskid" => "task-stop-1"
+      }
+    })
+
+    _ = State.get(printer.id)
+    Process.sleep(50)
+
+    html = render(view)
+    assert html =~ "active-print-card"
+    refute html =~ "stop-print-modal"
+
+    # Clicking Stop Print opens the confirmation modal without sending stop command
+    view |> element("#active-print-card button[phx-click=open_stop_print_modal]") |> render_click()
+    modal_html = render(view)
+    assert modal_html =~ "stop-print-modal"
+    assert modal_html =~ "Stop Active Print?"
+    assert modal_html =~ "Stop Modal Cockpit Kobra"
+    assert modal_html =~ "benchy_confirm.gcode"
+    assert modal_html =~ "37%"
+    refute modal_html =~ "Stop print command sent"
+
+    # Clicking Keep Printing dismisses modal without stopping
+    view |> element("#stop-print-modal button[phx-click=close_stop_print_modal]", "Keep Printing") |> render_click()
+    dismissed_html = render(view)
+    refute dismissed_html =~ "stop-print-modal"
+    refute dismissed_html =~ "Stop print command sent"
+
+    # Re-open modal and simulate print finishing — modal should auto-close
+    view |> element("#active-print-card button[phx-click=open_stop_print_modal]") |> render_click()
+    assert render(view) =~ "stop-print-modal"
+
+    State.apply_mqtt_message(printer.id, "print/report", %{"state" => "finished", "data" => %{}})
+    _ = State.get(printer.id)
+    Process.sleep(50)
+    refute render(view) =~ "stop-print-modal"
+
+    # Transition back to printing, re-open modal, and confirm stop
+    State.apply_mqtt_message(printer.id, "print/report", %{
+      "state" => "printing",
+      "data" => %{
+        "filename" => "benchy_confirm.gcode",
+        "progress" => 50,
+        "curr_layer" => 20,
+        "total_layers" => 120,
+        "remain_time" => 30,
+        "taskid" => "task-stop-2"
+      }
+    })
+
+    _ = State.get(printer.id)
+    Process.sleep(50)
+
+    view |> element("#active-print-card button[phx-click=open_stop_print_modal]") |> render_click()
+    assert render(view) =~ "stop-print-modal"
+
+    view |> element("#stop-print-modal button[phx-click=confirm_stop_print]") |> render_click()
+    confirmed_html = render(view)
+    refute confirmed_html =~ "stop-print-modal"
+    assert confirmed_html =~ "Stop print command sent"
+  end
 end

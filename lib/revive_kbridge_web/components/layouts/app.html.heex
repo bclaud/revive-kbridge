@@ -21,6 +21,12 @@
         >
           G-Code Library
         </.link>
+        <.link
+          navigate={~p"/gcode-adapter"}
+          class={"rounded-md px-2.5 py-1.5 transition #{if assigns[:current_view] == ReviveKbridgeWeb.GcodeAdapterLive, do: "bg-slate-800 text-white", else: "text-slate-300 hover:bg-slate-800 hover:text-white"}"}
+        >
+          G-Code Adapter
+        </.link>
       </nav>
 
       <% nav_printers = assigns[:nav_printers] || [] %>

@@ -83,4 +83,30 @@ defmodule ReviveKbridge.GcodeMetaTest do
     meta = GcodeMeta.parse(header <> meta_blk <> thumb1 <> thumb2)
     assert meta.thumbnail_b64 == Base.encode64(large_png)
   end
+
+  test "prefers non-top 3D preview thumbnail over larger top-down skip map" do
+    preview_b64 = "iVBORw0K"
+    top_b64 = Base.encode64(String.duplicate("top-image-bytes", 10))
+
+    gcode_both = """
+    ; thumbnail begin 230x110 8
+    ; #{preview_b64}
+    ; thumbnail end
+    ; thumbnail begin 512x512 150 top
+    ; #{top_b64}
+    ; thumbnail end
+    ; layer_height = 0.2
+    """
+
+    assert GcodeMeta.parse(gcode_both).thumbnail_b64 == preview_b64
+
+    gcode_top_only = """
+    ; thumbnail begin 512x512 150 top
+    ; #{top_b64}
+    ; thumbnail end
+    ; layer_height = 0.2
+    """
+
+    assert GcodeMeta.parse(gcode_top_only).thumbnail_b64 == top_b64
+  end
 end

@@ -17,6 +17,7 @@ defmodule ReviveKbridgeWeb.Router do
       live "/", FleetLive, :index
       live "/printers/:id", PrinterLive, :show
       live "/files", FilesLive, :index
+      live "/gcode-adapter", GcodeAdapterLive, :index
     end
 
     get "/files/:id/download", FileController, :download
